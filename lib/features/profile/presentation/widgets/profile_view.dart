@@ -1,23 +1,61 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/snackbars.dart';
+import '../../../../core/utils/validators.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_text_field.dart';
+import '../../../auth/bloc/auth_bloc.dart';
+import '../../../auth/data/auth_repository.dart';
+import '../../../auth/data/user_display.dart';
+import '../../bloc/profile_bloc.dart';
 
-class ProfileView extends StatefulWidget {
-  final VoidCallback onSignOut;
-
-  const ProfileView({super.key, required this.onSignOut});
+/// Profile & Settings section (FR 4.1.4–4.1.7), driven by [ProfileBloc].
+class ProfileView extends StatelessWidget {
+  const ProfileView({super.key});
 
   @override
-  State<ProfileView> createState() => _ProfileViewState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (context) => ProfileBloc(context.read<AuthRepository>()),
+      child: const _ProfileContent(),
+    );
+  }
 }
 
-class _ProfileViewState extends State<ProfileView> {
-  final _nameController = TextEditingController(text: 'Alex Smith');
+class _ProfileContent extends StatefulWidget {
+  const _ProfileContent();
+
+  @override
+  State<_ProfileContent> createState() => _ProfileContentState();
+}
+
+class _ProfileContentState extends State<_ProfileContent> {
+  late final AuthRepository _authRepository;
+  final _profileFormKey = GlobalKey<FormState>();
+  final _passwordFormKey = GlobalKey<FormState>();
+  late final TextEditingController _nameController;
   final _newPasswordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
-  bool _profileSaved = false;
-  bool _passwordChanged = false;
+
+  String? _photoUrl;
+
+  final List<String> _predefinedAvatars = const [
+    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+    'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
+    'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _authRepository = context.read<AuthRepository>();
+    final user = _authRepository.currentUser;
+    _nameController = TextEditingController(text: user.nameForDisplay);
+    _photoUrl = user?.photoURL;
+  }
 
   @override
   void dispose() {
@@ -28,29 +66,180 @@ class _ProfileViewState extends State<ProfileView> {
   }
 
   void _onSaveProfile() {
-    setState(() => _profileSaved = true);
-    Future.delayed(const Duration(milliseconds: 1800), () {
-      if (mounted) setState(() => _profileSaved = false);
-    });
+    if (!_profileFormKey.currentState!.validate()) return;
+    context.read<ProfileBloc>().add(
+      ProfileSaveRequested(
+        displayName: _nameController.text,
+        photoUrl: _photoUrl,
+      ),
+    );
   }
 
   void _onChangePassword() {
-    setState(() => _passwordChanged = true);
-    _newPasswordController.clear();
-    _confirmPasswordController.clear();
-    Future.delayed(const Duration(milliseconds: 1800), () {
-      if (mounted) setState(() => _passwordChanged = false);
-    });
+    if (!_passwordFormKey.currentState!.validate()) return;
+    context.read<ProfileBloc>().add(
+      PasswordChangeRequested(_newPasswordController.text),
+    );
+  }
+
+  void _onProfileState(BuildContext context, ProfileState state) {
+    final message = state.message;
+    if (message == null) return;
+    final failed =
+        state.profileStatus == OperationStatus.failure ||
+        state.passwordStatus == OperationStatus.failure;
+    if (!failed) {
+      if (state.passwordStatus == OperationStatus.success) {
+        _newPasswordController.clear();
+        _confirmPasswordController.clear();
+      }
+      showSuccessSnackBar(context, message);
+      return;
+    }
+    if (state.requiresRecentLogin) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: AppColors.danger,
+            duration: const Duration(seconds: 8),
+            action: SnackBarAction(
+              label: 'Sign out',
+              textColor: Colors.white,
+              onPressed: () =>
+                  context.read<AuthBloc>().add(const AuthSignOutRequested()),
+            ),
+          ),
+        );
+    } else {
+      showErrorSnackBar(context, message);
+    }
+  }
+
+  void _showAvatarDialog() {
+    final urlController = TextEditingController(text: _photoUrl ?? '');
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Select Profile Photo'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Predefined Avatars:',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: _predefinedAvatars.map((url) {
+                        final isSelected = _photoUrl == url;
+                        return GestureDetector(
+                          onTap: () {
+                            setDialogState(() {
+                              _photoUrl = url;
+                              urlController.text = url;
+                            });
+                            setState(() {});
+                          },
+                          child: Container(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isSelected
+                                    ? AppColors.primary
+                                    : Colors.transparent,
+                                width: 3,
+                              ),
+                            ),
+                            child: CircleAvatar(
+                              radius: 26,
+                              backgroundImage: NetworkImage(url),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Or enter custom HTTPS URL:',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: urlController,
+                      decoration: const InputDecoration(
+                        hintText: 'https://example.com/avatar.jpg',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (val) {
+                        setDialogState(() {
+                          _photoUrl = val.trim();
+                        });
+                        setState(() {});
+                      },
+                    ),
+                    if (_photoUrl != null && _photoUrl!.startsWith('http')) ...[
+                      const SizedBox(height: 12),
+                      Center(
+                        child: CircleAvatar(
+                          radius: 30,
+                          backgroundImage: NetworkImage(_photoUrl!),
+                          onBackgroundImageError: (_, _) {},
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Done'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final user = _authRepository.currentUser;
+    final email = user.emailForDisplay;
+    final initials = initialsFrom(_nameController.text);
+
+    return BlocConsumer<ProfileBloc, ProfileState>(
+      listener: _onProfileState,
+      builder: (context, state) => Align(
+        alignment: Alignment.topCenter,
+        child: _buildContent(state, email, initials),
+      ),
+    );
+  }
+
+  Widget _buildContent(ProfileState state, String email, String initials) {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 850),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header matching screenshot
           const Text(
             'ACCOUNT',
             style: TextStyle(
@@ -71,8 +260,6 @@ class _ProfileViewState extends State<ProfileView> {
             ),
           ),
           const SizedBox(height: 28),
-
-          // 1. Profile Hero Card
           Container(
             padding: const EdgeInsets.all(28),
             decoration: BoxDecoration(
@@ -85,21 +272,32 @@ class _ProfileViewState extends State<ProfileView> {
               children: [
                 Row(
                   children: [
-                    Container(
-                      width: 82,
-                      height: 82,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Color(0xFFD6EADD),
-                      ),
-                      alignment: Alignment.center,
-                      child: const Text(
-                        'AS',
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.primary,
+                    GestureDetector(
+                      onTap: _showAvatarDialog,
+                      child: Container(
+                        width: 82,
+                        height: 82,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: const Color(0xFFD6EADD),
+                          image: _photoUrl != null && _photoUrl!.isNotEmpty
+                              ? DecorationImage(
+                                  image: NetworkImage(_photoUrl!),
+                                  fit: BoxFit.cover,
+                                )
+                              : null,
                         ),
+                        alignment: Alignment.center,
+                        child: _photoUrl == null || _photoUrl!.isEmpty
+                            ? Text(
+                                initials,
+                                style: const TextStyle(
+                                  fontSize: 21,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.primary,
+                                ),
+                              )
+                            : null,
                       ),
                     ),
                     const SizedBox(width: 20),
@@ -107,9 +305,11 @@ class _ProfileViewState extends State<ProfileView> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'Alex Smith',
-                            style: TextStyle(
+                          Text(
+                            _nameController.text.isNotEmpty
+                                ? _nameController.text
+                                : 'User',
+                            style: const TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.3,
@@ -117,29 +317,37 @@ class _ProfileViewState extends State<ProfileView> {
                             ),
                           ),
                           const SizedBox(height: 3),
-                          const Text(
-                            'Manage your personal information',
-                            style: TextStyle(
-                              fontSize: 11,
+                          Text(
+                            email,
+                            style: const TextStyle(
+                              fontSize: 12,
                               color: AppColors.muted,
                             ),
                           ),
                           const SizedBox(height: 10),
                           MouseRegion(
                             cursor: SystemMouseCursors.click,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                              decoration: BoxDecoration(
-                                color: AppColors.primarySoft,
-                                border: Border.all(color: const Color(0xFFB9DDCC)),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: const Text(
-                                'Upload Photo',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.primary,
+                            child: GestureDetector(
+                              onTap: _showAvatarDialog,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primarySoft,
+                                  border: Border.all(
+                                    color: const Color(0xFFB9DDCC),
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Text(
+                                  'Change Photo',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.primary,
+                                  ),
                                 ),
                               ),
                             ),
@@ -153,48 +361,54 @@ class _ProfileViewState extends State<ProfileView> {
                   padding: EdgeInsets.symmetric(vertical: 24),
                   child: Divider(),
                 ),
-                // 2-Column Form Grid
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final isMultiColumn = constraints.maxWidth > 520;
-                    if (isMultiColumn) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                Form(
+                  key: _profileFormKey,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isMultiColumn = constraints.maxWidth > 520;
+                      if (isMultiColumn) {
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: AppTextField(
+                                label: 'User Name',
+                                controller: _nameController,
+                                validator: Validators.fullName,
+                                onChanged: (_) => setState(() {}),
+                              ),
+                            ),
+                            const SizedBox(width: 17),
+                            Expanded(
+                              child: AppTextField(
+                                label: 'Email Address',
+                                hintText: email,
+                                prefixIcon: Icons.lock_outline,
+                                readOnly: true,
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+                      return Column(
                         children: [
-                          Expanded(
-                            child: AppTextField(
-                              label: 'User Name',
-                              controller: _nameController,
-                            ),
+                          AppTextField(
+                            label: 'User Name',
+                            controller: _nameController,
+                            validator: Validators.fullName,
+                            onChanged: (_) => setState(() {}),
                           ),
-                          const SizedBox(width: 17),
-                          const Expanded(
-                            child: AppTextField(
-                              label: 'Email Address',
-                              hintText: 'alex@docunest.com',
-                              prefixIcon: Icons.lock_outline,
-                              readOnly: true,
-                            ),
+                          const SizedBox(height: 16),
+                          AppTextField(
+                            label: 'Email Address',
+                            hintText: email,
+                            prefixIcon: Icons.lock_outline,
+                            readOnly: true,
                           ),
                         ],
                       );
-                    }
-                    return Column(
-                      children: [
-                        AppTextField(
-                          label: 'User Name',
-                          controller: _nameController,
-                        ),
-                        const SizedBox(height: 16),
-                        const AppTextField(
-                          label: 'Email Address',
-                          hintText: 'alex@docunest.com',
-                          prefixIcon: Icons.lock_outline,
-                          readOnly: true,
-                        ),
-                      ],
-                    );
-                  },
+                    },
+                  ),
                 ),
                 const SizedBox(height: 24),
                 Align(
@@ -202,7 +416,9 @@ class _ProfileViewState extends State<ProfileView> {
                   child: SizedBox(
                     width: 140,
                     child: AppButton(
-                      text: _profileSaved ? 'Changes Saved' : 'Save Changes',
+                      text: 'Save Changes',
+                      isLoading:
+                          state.profileStatus == OperationStatus.inProgress,
                       onPressed: _onSaveProfile,
                     ),
                   ),
@@ -211,8 +427,6 @@ class _ProfileViewState extends State<ProfileView> {
             ),
           ),
           const SizedBox(height: 18),
-
-          // 2. Security Card
           Container(
             padding: const EdgeInsets.all(28),
             decoration: BoxDecoration(
@@ -264,52 +478,46 @@ class _ProfileViewState extends State<ProfileView> {
                   ],
                 ),
                 const SizedBox(height: 22),
-                // 2-Column Password Grid
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final isMultiColumn = constraints.maxWidth > 520;
-                    if (isMultiColumn) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                Form(
+                  key: _passwordFormKey,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final newPassword = AppTextField(
+                        label: 'New Password',
+                        hintText: 'Enter new password',
+                        isPassword: true,
+                        controller: _newPasswordController,
+                        validator: Validators.newPassword,
+                      );
+                      final confirmPassword = AppTextField(
+                        label: 'Confirm New Password',
+                        hintText: 'Repeat new password',
+                        isPassword: true,
+                        controller: _confirmPasswordController,
+                        validator: (value) =>
+                            value != _newPasswordController.text
+                            ? 'Passwords do not match'
+                            : null,
+                      );
+                      if (constraints.maxWidth > 520) {
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: newPassword),
+                            const SizedBox(width: 17),
+                            Expanded(child: confirmPassword),
+                          ],
+                        );
+                      }
+                      return Column(
                         children: [
-                          Expanded(
-                            child: AppTextField(
-                              label: 'New Password',
-                              hintText: 'Enter new password',
-                              isPassword: true,
-                              controller: _newPasswordController,
-                            ),
-                          ),
-                          const SizedBox(width: 17),
-                          Expanded(
-                            child: AppTextField(
-                              label: 'Confirm New Password',
-                              hintText: 'Repeat new password',
-                              isPassword: true,
-                              controller: _confirmPasswordController,
-                            ),
-                          ),
+                          newPassword,
+                          const SizedBox(height: 16),
+                          confirmPassword,
                         ],
                       );
-                    }
-                    return Column(
-                      children: [
-                        AppTextField(
-                          label: 'New Password',
-                          hintText: 'Enter new password',
-                          isPassword: true,
-                          controller: _newPasswordController,
-                        ),
-                        const SizedBox(height: 16),
-                        AppTextField(
-                          label: 'Confirm New Password',
-                          hintText: 'Repeat new password',
-                          isPassword: true,
-                          controller: _confirmPasswordController,
-                        ),
-                      ],
-                    );
-                  },
+                    },
+                  ),
                 ),
                 const SizedBox(height: 20),
                 Row(
@@ -317,18 +525,17 @@ class _ProfileViewState extends State<ProfileView> {
                   children: [
                     const Expanded(
                       child: Text(
-                        'Use 8+ characters with a mix of letters and numbers.',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.muted,
-                        ),
+                        Validators.passwordHint,
+                        style: TextStyle(fontSize: 11, color: AppColors.muted),
                       ),
                     ),
                     const SizedBox(width: 12),
                     SizedBox(
                       width: 160,
                       child: AppButton(
-                        text: _passwordChanged ? 'Password Updated' : 'Change Password',
+                        text: 'Change Password',
+                        isLoading:
+                            state.passwordStatus == OperationStatus.inProgress,
                         variant: AppButtonVariant.secondary,
                         onPressed: _onChangePassword,
                       ),
@@ -339,8 +546,6 @@ class _ProfileViewState extends State<ProfileView> {
             ),
           ),
           const SizedBox(height: 18),
-
-          // 3. Danger Card (Sign out of DocuNest) matching .danger-card
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 19),
             decoration: BoxDecoration(
@@ -366,10 +571,7 @@ class _ProfileViewState extends State<ProfileView> {
                       SizedBox(height: 3),
                       Text(
                         'You can securely sign in again at any time.',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.muted,
-                        ),
+                        style: TextStyle(fontSize: 11, color: AppColors.muted),
                       ),
                     ],
                   ),
@@ -381,7 +583,9 @@ class _ProfileViewState extends State<ProfileView> {
                     text: 'Sign Out',
                     variant: AppButtonVariant.text,
                     icon: Icons.logout,
-                    onPressed: widget.onSignOut,
+                    onPressed: () => context.read<AuthBloc>().add(
+                      const AuthSignOutRequested(),
+                    ),
                   ),
                 ),
               ],

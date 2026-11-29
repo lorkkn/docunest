@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/app_logo.dart';
 
@@ -18,7 +19,10 @@ class AuthShowcaseLayout extends StatelessWidget {
           if (!isWide) {
             return Center(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 32,
+                ),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 480),
                   child: Column(
@@ -40,7 +44,10 @@ class AuthShowcaseLayout extends StatelessWidget {
                 flex: 5,
                 child: Container(
                   color: AppColors.surface,
-                  padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 40),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 48,
+                    vertical: 40,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -150,7 +157,10 @@ class AuthShowcaseLayout extends StatelessWidget {
                 flex: 6,
                 child: Center(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 40,
+                      vertical: 32,
+                    ),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 440),
                       child: child,
@@ -205,10 +215,7 @@ class AuthShowcaseLayout extends StatelessWidget {
                 ),
                 Text(
                   category,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: AppColors.muted,
-                  ),
+                  style: const TextStyle(fontSize: 10, color: AppColors.muted),
                 ),
               ],
             ),
@@ -222,4 +229,3 @@ class AuthShowcaseLayout extends StatelessWidget {
     );
   }
 }
-

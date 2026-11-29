@@ -1,19 +1,37 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/snackbars.dart';
+import '../../../../core/utils/validators.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_text_field.dart';
 import '../widgets/auth_showcase_layout.dart';
+import '../../bloc/password_reset_bloc.dart';
+import '../../data/auth_repository.dart';
 
-class ForgotPasswordScreen extends StatefulWidget {
+class ForgotPasswordScreen extends StatelessWidget {
   const ForgotPasswordScreen({super.key});
 
   @override
-  State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (context) => PasswordResetBloc(context.read<AuthRepository>()),
+      child: const _ForgotPasswordView(),
+    );
+  }
 }
 
-class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
-  final _emailController = TextEditingController(text: 'alex@docunest.com');
-  bool _sent = false;
+class _ForgotPasswordView extends StatefulWidget {
+  const _ForgotPasswordView();
+
+  @override
+  State<_ForgotPasswordView> createState() => _ForgotPasswordViewState();
+}
+
+class _ForgotPasswordViewState extends State<_ForgotPasswordView> {
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController();
 
   @override
   void dispose() {
@@ -22,9 +40,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   void _onSendResetLink() {
-    setState(() {
-      _sent = true;
-    });
+    if (!_formKey.currentState!.validate()) return;
+    context.read<PasswordResetBloc>().add(
+      PasswordResetSubmitted(_emailController.text),
+    );
   }
 
   @override
@@ -44,74 +63,88 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
           ],
         ),
-        child: _sent ? _buildSuccessView() : _buildFormView(),
+        child: BlocConsumer<PasswordResetBloc, PasswordResetState>(
+          listener: (context, state) {
+            if (state is PasswordResetFailure) {
+              showErrorSnackBar(context, state.message);
+            }
+          },
+          builder: (context, state) => state is PasswordResetSent
+              ? _buildSuccessView(state.email)
+              : _buildFormView(isLoading: state is PasswordResetLoading),
+        ),
       ),
     );
   }
 
-  Widget _buildFormView() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text(
-          'ACCOUNT RECOVERY',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.4,
-            color: AppColors.primary,
+  Widget _buildFormView({required bool isLoading}) {
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'ACCOUNT RECOVERY',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.4,
+              color: AppColors.primary,
+            ),
           ),
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'Reset your password',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.6,
-            color: AppColors.ink,
+          const SizedBox(height: 6),
+          const Text(
+            'Reset your password',
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.6,
+              color: AppColors.ink,
+            ),
           ),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'Enter the email linked to your account and we’ll send you a secure reset link.',
-          style: TextStyle(fontSize: 12, color: AppColors.muted),
-        ),
-        const SizedBox(height: 24),
-        AppTextField(
-          label: 'Email address',
-          hintText: 'you@example.com',
-          prefixIcon: Icons.mail_outline,
-          controller: _emailController,
-          keyboardType: TextInputType.emailAddress,
-        ),
-        const SizedBox(height: 24),
-        AppButton(
-          text: 'Send reset link',
-          onPressed: _onSendResetLink,
-        ),
-        const SizedBox(height: 20),
-        Center(
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: () => Navigator.of(context).pop(),
-              child: const Text(
-                'Back to sign in',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
+          const SizedBox(height: 4),
+          const Text(
+            'Enter the email linked to your account and we’ll send you a secure reset link.',
+            style: TextStyle(fontSize: 12, color: AppColors.muted),
+          ),
+          const SizedBox(height: 24),
+          AppTextField(
+            label: 'Email address',
+            hintText: 'you@example.com',
+            prefixIcon: Icons.mail_outline,
+            controller: _emailController,
+            keyboardType: TextInputType.emailAddress,
+            validator: Validators.email,
+          ),
+          const SizedBox(height: 24),
+          AppButton(
+            text: 'Send reset link',
+            isLoading: isLoading,
+            onPressed: _onSendResetLink,
+          ),
+          const SizedBox(height: 20),
+          Center(
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: () => Navigator.of(context).pop(),
+                child: const Text(
+                  'Back to sign in',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _buildSuccessView() {
+  Widget _buildSuccessView(String email) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -154,10 +187,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        const Text(
-          'We sent password reset instructions to the email address you provided.',
+        Text(
+          'We sent password reset instructions to $email.',
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12, color: AppColors.muted),
+          style: const TextStyle(fontSize: 12, color: AppColors.muted),
         ),
         const SizedBox(height: 28),
         AppButton(
@@ -168,4 +201,3 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     );
   }
 }
-

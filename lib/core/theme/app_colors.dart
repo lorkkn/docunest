@@ -6,7 +6,7 @@ class AppColors {
   static const Color primary = Color(0xFF176B4D);
   static const Color primaryHover = Color(0xFF0F593E);
   static const Color primarySoft = Color(0xFFE2F3EB);
-  
+
   static const Color ink = Color(0xFF18201B);
   static const Color muted = Color(0xFF69736D);
   static const Color border = Color(0xFFDFE5E1);
@@ -26,6 +26,12 @@ class AppColors {
   static const Color mint = Color(0xFF277461);
   static const Color mintSoft = Color(0xFFE1F3ED);
 
-  static const Color danger = Color(0xFFA54640);
-}
+  static const Color rose = Color(0xFF9B5964);
+  static const Color roseSoft = Color(0xFFF8E9EC);
 
+  static const Color slate = Color(0xFF52666F);
+  static const Color slateSoft = Color(0xFFE8EFF2);
+
+  static const Color danger = Color(0xFFA54640);
+  static const Color dangerSoft = Color(0xFFF8E9E7);
+}
