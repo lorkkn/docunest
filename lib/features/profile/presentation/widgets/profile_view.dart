@@ -127,83 +127,90 @@ class _ProfileContentState extends State<_ProfileContent> {
           builder: (context, setDialogState) {
             return AlertDialog(
               title: const Text('Select Profile Photo'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Predefined Avatars:',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: _predefinedAvatars.map((url) {
-                        final isSelected = _photoUrl == url;
-                        return GestureDetector(
-                          onTap: () {
-                            setDialogState(() {
-                              _photoUrl = url;
-                              urlController.text = url;
-                            });
-                            setState(() {});
-                          },
-                          child: Container(
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: isSelected
-                                    ? AppColors.primary
-                                    : Colors.transparent,
-                                width: 3,
-                              ),
-                            ),
-                            child: CircleAvatar(
-                              radius: 26,
-                              backgroundImage: NetworkImage(url),
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'Or enter custom HTTPS URL:',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: urlController,
-                      decoration: const InputDecoration(
-                        hintText: 'https://example.com/avatar.jpg',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (val) {
-                        setDialogState(() {
-                          _photoUrl = val.trim();
-                        });
-                        setState(() {});
-                      },
-                    ),
-                    if (_photoUrl != null && _photoUrl!.startsWith('http')) ...[
-                      const SizedBox(height: 12),
-                      Center(
-                        child: CircleAvatar(
-                          radius: 30,
-                          backgroundImage: NetworkImage(_photoUrl!),
-                          onBackgroundImageError: (_, _) {},
+              // Fixed width: AlertDialog sizes itself to the content's
+              // intrinsic width, and a TextField with a long URL would
+              // otherwise stretch the dialog across the whole window.
+              content: SizedBox(
+                width: 440,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Predefined Avatars:',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
                         ),
                       ),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: _predefinedAvatars.map((url) {
+                          final isSelected = _photoUrl == url;
+                          return GestureDetector(
+                            onTap: () {
+                              setDialogState(() {
+                                _photoUrl = url;
+                                urlController.text = url;
+                              });
+                              setState(() {});
+                            },
+                            child: Container(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: isSelected
+                                      ? AppColors.primary
+                                      : Colors.transparent,
+                                  width: 3,
+                                ),
+                              ),
+                              child: CircleAvatar(
+                                radius: 26,
+                                backgroundImage: NetworkImage(url),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text(
+                        'Or enter custom HTTPS URL:',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: urlController,
+                        decoration: const InputDecoration(
+                          hintText: 'https://example.com/avatar.jpg',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (val) {
+                          setDialogState(() {
+                            _photoUrl = val.trim();
+                          });
+                          setState(() {});
+                        },
+                      ),
+                      if (_photoUrl != null &&
+                          _photoUrl!.startsWith('http')) ...[
+                        const SizedBox(height: 12),
+                        Center(
+                          child: CircleAvatar(
+                            radius: 30,
+                            backgroundImage: NetworkImage(_photoUrl!),
+                            onBackgroundImageError: (_, _) {},
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
               actions: [

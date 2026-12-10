@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -24,11 +25,21 @@ Future<void> main() async {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
       );
-      await FirebaseAnalytics.instance.logAppOpen();
+      await _logAppOpen();
       final prefs = await SharedPreferences.getInstance();
       runApp(MyApp(prefs: prefs));
     },
   );
+}
+
+/// Firebase Analytics has no Windows implementation (the call fails with
+/// `channel-error`), so the event is sent on Web only. Analytics must never
+/// stop the app from starting.
+Future<void> _logAppOpen() async {
+  if (!kIsWeb) return;
+  try {
+    await FirebaseAnalytics.instance.logAppOpen();
+  } catch (_) {}
 }
 
 class MyApp extends StatelessWidget {

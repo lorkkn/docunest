@@ -517,9 +517,12 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.all(60),
+    // Scrollable: in the fixed-height library the list area can be shorter
+    // than this message (it overflowed by ~94 px on an empty list).
+    return const SingleChildScrollView(
+      padding: EdgeInsets.symmetric(horizontal: 24, vertical: 40),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Icon(Icons.search, size: 28, color: AppColors.muted),
           SizedBox(height: 9),
