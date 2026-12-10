@@ -1,0 +1,39 @@
+rules_version = '2';
+
+// DocuNest: every user sees and changes only their own data.
+//   users/{uid}                        — profile
+//   users/{uid}/documents/{documentId} — personal documents
+//   users/{uid}/categories/{categoryId} — document categories
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function hasName(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 200;
+    }
+
+    match /users/{uid} {
+      allow read, write: if isOwner(uid);
+
+      match /documents/{documentId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && hasName(request.resource.data)
+          && request.resource.data.issueDate is timestamp
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.files is list
+          && request.resource.data.files.size() <= 50;
+      }
+
+      match /categories/{categoryId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && hasName(request.resource.data)
+          && request.resource.data.iconKey is string;
+      }
+    }
+  }
+}

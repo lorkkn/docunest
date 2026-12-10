@@ -1,21 +1,36 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/utils/date_format.dart';
 
 /// How close a document is to its expiry date.
 enum ExpiryStatus { none, valid, upcoming, overdue }
 
-/// An electronic copy attached to a document (metadata only until lab 6).
+/// An electronic copy attached to a document.
+///
+/// The file itself lives in cloud storage (Supabase Storage) at
+/// [storagePath]; [url] is its public download link. Both are null only for
+/// old placeholder entries created before lab 6.
 class DocumentFile {
   final String id;
   final String name;
   final int sizeBytes;
   final String mimeType;
+  final String? storagePath;
+  final String? url;
 
   const DocumentFile({
     required this.id,
     required this.name,
     required this.sizeBytes,
     required this.mimeType,
+    this.storagePath,
+    this.url,
   });
+
+  bool get isImage => mimeType.startsWith('image/');
+
+  /// True when the file was uploaded and can be shown or downloaded.
+  bool get isStored => storagePath != null && url != null;
 
   /// "PDF", "JPG", "PNG" — from the file extension.
   String get typeLabel {
@@ -35,14 +50,46 @@ class DocumentFile {
     'name': name,
     'sizeBytes': sizeBytes,
     'mimeType': mimeType,
+    'storagePath': storagePath,
+    'url': url,
   };
 
   factory DocumentFile.fromJson(Map<String, dynamic> json) => DocumentFile(
     id: json['id'] as String,
     name: json['name'] as String,
-    sizeBytes: json['sizeBytes'] as int,
+    sizeBytes: (json['sizeBytes'] as num).toInt(),
     mimeType: json['mimeType'] as String,
+    storagePath: json['storagePath'] as String?,
+    url: json['url'] as String?,
   );
+}
+
+/// Which files can be attached to a document (FR 4.1.16).
+abstract final class AttachmentRules {
+  static const maxBytes = 10 * 1024 * 1024;
+  static const allowedExtensions = ['pdf', 'jpg', 'jpeg', 'png'];
+
+  static String? mimeTypeFor(String fileName) {
+    final dot = fileName.lastIndexOf('.');
+    final ext = dot == -1 ? '' : fileName.substring(dot + 1).toLowerCase();
+    return switch (ext) {
+      'pdf' => 'application/pdf',
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'png' => 'image/png',
+      _ => null,
+    };
+  }
+
+  /// Reason why the file is rejected, or null when it can be attached.
+  static String? validate(String fileName, int sizeBytes) {
+    if (mimeTypeFor(fileName) == null) {
+      return '“$fileName” is not a PDF, JPG or PNG file.';
+    }
+    if (sizeBytes > maxBytes) {
+      return '“$fileName” is larger than 10 MB.';
+    }
+    return null;
+  }
 }
 
 /// A personal document record (lab 2 spec, "Особисті документи").
@@ -135,4 +182,32 @@ class DocumentItem {
         .map((file) => DocumentFile.fromJson(file as Map<String, dynamic>))
         .toList(),
   );
+
+  /// Firestore fields of `users/{uid}/documents/{id}` (the id is the doc key).
+  Map<String, dynamic> toFirestore() => {
+    'name': name,
+    'categoryId': categoryId,
+    'issueDate': Timestamp.fromDate(issueDate),
+    'expiryDate': expiryDate == null ? null : Timestamp.fromDate(expiryDate!),
+    'createdAt': Timestamp.fromDate(createdAt),
+    'updatedAt': Timestamp.fromDate(updatedAt),
+    'files': files.map((file) => file.toJson()).toList(),
+  };
+
+  factory DocumentItem.fromFirestore(String id, Map<String, dynamic> data) =>
+      DocumentItem(
+        id: id,
+        name: data['name'] as String,
+        categoryId: data['categoryId'] as String?,
+        issueDate: (data['issueDate'] as Timestamp).toDate(),
+        expiryDate: (data['expiryDate'] as Timestamp?)?.toDate(),
+        createdAt: (data['createdAt'] as Timestamp).toDate(),
+        updatedAt: (data['updatedAt'] as Timestamp).toDate(),
+        files: ((data['files'] as List<dynamic>?) ?? const [])
+            .map(
+              (file) =>
+                  DocumentFile.fromJson(Map<String, dynamic>.from(file as Map)),
+            )
+            .toList(),
+      );
 }

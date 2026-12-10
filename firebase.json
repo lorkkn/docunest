@@ -1,1 +1,19 @@
-{"flutter":{"platforms":{"dart":{"lib/firebase_options.dart":{"projectId":"docunest-app","configurations":{"web":"1:665710461963:web:cab06bd41c7bf1667d730e","windows":"1:665710461963:web:af8bfa72ea1892a57d730e"}}}}}}
+{
+  "flutter": {
+    "platforms": {
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "docunest-app",
+          "configurations": {
+            "web": "1:665710461963:web:cab06bd41c7bf1667d730e",
+            "windows": "1:665710461963:web:af8bfa72ea1892a57d730e"
+          }
+        }
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}

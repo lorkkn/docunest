@@ -50,3 +50,9 @@ app.*.map.json
 additional_resources/
 
 GEMINI.md
+
+# Local secrets (Supabase URL/key), see .env.example
+.env
+
+# Sentry Native local crash database (Windows runs)
+.sentry-native/

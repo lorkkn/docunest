@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/storage/file_storage_repository.dart';
 import '../../auth/data/auth_repository.dart';
+import '../data/user_profile_repository.dart';
 
 // Events
 
@@ -14,6 +18,17 @@ final class ProfileSaveRequested extends ProfileEvent {
   final String? photoUrl;
 
   const ProfileSaveRequested({required this.displayName, this.photoUrl});
+}
+
+/// Uploads a new profile photo from the device to cloud storage (FR 4.1.6).
+final class ProfilePhotoUploadRequested extends ProfileEvent {
+  final Uint8List bytes;
+  final String mimeType;
+
+  const ProfilePhotoUploadRequested({
+    required this.bytes,
+    required this.mimeType,
+  });
 }
 
 /// Changes the password (FR 4.1.7).
@@ -30,6 +45,10 @@ enum OperationStatus { idle, inProgress, success, failure }
 class ProfileState {
   final OperationStatus profileStatus;
   final OperationStatus passwordStatus;
+  final OperationStatus photoStatus;
+
+  /// Link to the photo uploaded by the last successful upload.
+  final String? photoUrl;
 
   /// Message for the last finished operation (success or error).
   final String? message;
@@ -40,6 +59,8 @@ class ProfileState {
   const ProfileState({
     this.profileStatus = OperationStatus.idle,
     this.passwordStatus = OperationStatus.idle,
+    this.photoStatus = OperationStatus.idle,
+    this.photoUrl,
     this.message,
     this.requiresRecentLogin = false,
   });
@@ -47,12 +68,16 @@ class ProfileState {
   ProfileState copyWith({
     OperationStatus? profileStatus,
     OperationStatus? passwordStatus,
+    OperationStatus? photoStatus,
+    String? photoUrl,
     String? message,
     bool requiresRecentLogin = false,
   }) {
     return ProfileState(
       profileStatus: profileStatus ?? this.profileStatus,
       passwordStatus: passwordStatus ?? this.passwordStatus,
+      photoStatus: photoStatus ?? this.photoStatus,
+      photoUrl: photoUrl ?? this.photoUrl,
       message: message,
       requiresRecentLogin: requiresRecentLogin,
     );
@@ -61,10 +86,67 @@ class ProfileState {
 
 class ProfileBloc extends Bloc<ProfileEvent, ProfileState> {
   final AuthRepository _authRepository;
+  final UserProfileRepository _profiles;
+  final FileStorageRepository _fileStorage;
 
-  ProfileBloc(this._authRepository) : super(const ProfileState()) {
+  ProfileBloc(
+    this._authRepository, {
+    required UserProfileRepository profiles,
+    required FileStorageRepository fileStorage,
+  }) : _profiles = profiles,
+       _fileStorage = fileStorage,
+       super(const ProfileState()) {
     on<ProfileSaveRequested>(_onSave);
+    on<ProfilePhotoUploadRequested>(_onPhotoUpload);
     on<PasswordChangeRequested>(_onPasswordChange);
+  }
+
+  /// Mirrors the Firebase Auth profile into Firestore `users/{uid}`.
+  Future<void> _syncFirestoreProfile() async {
+    final user = _authRepository.currentUser;
+    if (user == null) return;
+    try {
+      await _profiles.saveProfile(profileFromUser(user));
+    } catch (_) {
+      // Firebase Auth already has the change; Firestore syncs next time.
+    }
+  }
+
+  Future<void> _onPhotoUpload(
+    ProfilePhotoUploadRequested event,
+    Emitter<ProfileState> emit,
+  ) async {
+    if (state.photoStatus == OperationStatus.inProgress) return;
+    emit(state.copyWith(photoStatus: OperationStatus.inProgress));
+    try {
+      final stored = await _fileStorage.uploadAvatar(
+        bytes: event.bytes,
+        mimeType: event.mimeType,
+      );
+      await _authRepository.updateProfile(photoURL: stored.url);
+      await _syncFirestoreProfile();
+      emit(
+        state.copyWith(
+          photoStatus: OperationStatus.success,
+          photoUrl: stored.url,
+          message: 'Profile photo updated!',
+        ),
+      );
+    } on FileStorageException catch (e) {
+      emit(
+        state.copyWith(
+          photoStatus: OperationStatus.failure,
+          message: e.message,
+        ),
+      );
+    } on AuthException catch (e) {
+      emit(
+        state.copyWith(
+          photoStatus: OperationStatus.failure,
+          message: e.message,
+        ),
+      );
+    }
   }
 
   Future<void> _onSave(
@@ -78,6 +160,7 @@ class ProfileBloc extends Bloc<ProfileEvent, ProfileState> {
         displayName: event.displayName.trim(),
         photoURL: event.photoUrl,
       );
+      await _syncFirestoreProfile();
       emit(
         state.copyWith(
           profileStatus: OperationStatus.success,

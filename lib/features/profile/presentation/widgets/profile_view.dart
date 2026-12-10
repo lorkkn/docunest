@@ -1,6 +1,8 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/storage/file_storage_repository.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/snackbars.dart';
 import '../../../../core/utils/validators.dart';
@@ -10,6 +12,7 @@ import '../../../auth/bloc/auth_bloc.dart';
 import '../../../auth/data/auth_repository.dart';
 import '../../../auth/data/user_display.dart';
 import '../../bloc/profile_bloc.dart';
+import '../../data/user_profile_repository.dart';
 
 /// Profile & Settings section (FR 4.1.4–4.1.7), driven by [ProfileBloc].
 class ProfileView extends StatelessWidget {
@@ -18,7 +21,11 @@ class ProfileView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (context) => ProfileBloc(context.read<AuthRepository>()),
+      create: (context) => ProfileBloc(
+        context.read<AuthRepository>(),
+        profiles: context.read<UserProfileRepository>(),
+        fileStorage: context.read<FileStorageRepository>(),
+      ),
       child: const _ProfileContent(),
     );
   }
@@ -75,6 +82,36 @@ class _ProfileContentState extends State<_ProfileContent> {
     );
   }
 
+  static const _maxPhotoBytes = 5 * 1024 * 1024;
+
+  /// FR 4.1.6: picks a JPG/PNG on the device and uploads it to cloud storage.
+  Future<void> _uploadPhotoFromDevice() async {
+    final bloc = context.read<ProfileBloc>();
+    try {
+      final file = await FilePicker.pickFile(
+        dialogTitle: 'Choose a profile photo',
+        type: FileType.custom,
+        allowedExtensions: const ['jpg', 'jpeg', 'png'],
+      );
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      if (bytes.length > _maxPhotoBytes) {
+        showErrorSnackBar(context, 'The photo must be 5 MB or smaller.');
+        return;
+      }
+      final isPng = file.name.toLowerCase().endsWith('.png');
+      bloc.add(
+        ProfilePhotoUploadRequested(
+          bytes: bytes,
+          mimeType: isPng ? 'image/png' : 'image/jpeg',
+        ),
+      );
+    } catch (_) {
+      if (mounted) showErrorSnackBar(context, 'Could not open the photo.');
+    }
+  }
+
   void _onChangePassword() {
     if (!_passwordFormKey.currentState!.validate()) return;
     context.read<ProfileBloc>().add(
@@ -85,9 +122,15 @@ class _ProfileContentState extends State<_ProfileContent> {
   void _onProfileState(BuildContext context, ProfileState state) {
     final message = state.message;
     if (message == null) return;
+    if (state.photoStatus == OperationStatus.success &&
+        state.photoUrl != null &&
+        state.photoUrl != _photoUrl) {
+      setState(() => _photoUrl = state.photoUrl);
+    }
     final failed =
         state.profileStatus == OperationStatus.failure ||
-        state.passwordStatus == OperationStatus.failure;
+        state.passwordStatus == OperationStatus.failure ||
+        state.photoStatus == OperationStatus.failure;
     if (!failed) {
       if (state.passwordStatus == OperationStatus.success) {
         _newPasswordController.clear();
@@ -127,83 +170,107 @@ class _ProfileContentState extends State<_ProfileContent> {
           builder: (context, setDialogState) {
             return AlertDialog(
               title: const Text('Select Profile Photo'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Predefined Avatars:',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: _predefinedAvatars.map((url) {
-                        final isSelected = _photoUrl == url;
-                        return GestureDetector(
-                          onTap: () {
-                            setDialogState(() {
-                              _photoUrl = url;
-                              urlController.text = url;
-                            });
-                            setState(() {});
+              // Fixed width: AlertDialog sizes itself to the content's
+              // intrinsic width, and a TextField with a long URL would
+              // otherwise stretch the dialog across the whole window.
+              content: SizedBox(
+                width: 440,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: AppButton(
+                          text: 'Upload from device',
+                          icon: Icons.upload_outlined,
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _uploadPhotoFromDevice();
                           },
-                          child: Container(
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: isSelected
-                                    ? AppColors.primary
-                                    : Colors.transparent,
-                                width: 3,
-                              ),
-                            ),
-                            child: CircleAvatar(
-                              radius: 26,
-                              backgroundImage: NetworkImage(url),
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'Or enter custom HTTPS URL:',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: urlController,
-                      decoration: const InputDecoration(
-                        hintText: 'https://example.com/avatar.jpg',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (val) {
-                        setDialogState(() {
-                          _photoUrl = val.trim();
-                        });
-                        setState(() {});
-                      },
-                    ),
-                    if (_photoUrl != null && _photoUrl!.startsWith('http')) ...[
-                      const SizedBox(height: 12),
-                      Center(
-                        child: CircleAvatar(
-                          radius: 30,
-                          backgroundImage: NetworkImage(_photoUrl!),
-                          onBackgroundImageError: (_, _) {},
                         ),
                       ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'JPG or PNG, up to 5 MB. Saved to cloud storage.',
+                        style: TextStyle(fontSize: 11, color: AppColors.muted),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text(
+                        'Predefined Avatars:',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: _predefinedAvatars.map((url) {
+                          final isSelected = _photoUrl == url;
+                          return GestureDetector(
+                            onTap: () {
+                              setDialogState(() {
+                                _photoUrl = url;
+                                urlController.text = url;
+                              });
+                              setState(() {});
+                            },
+                            child: Container(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: isSelected
+                                      ? AppColors.primary
+                                      : Colors.transparent,
+                                  width: 3,
+                                ),
+                              ),
+                              child: CircleAvatar(
+                                radius: 26,
+                                backgroundImage: NetworkImage(url),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text(
+                        'Or enter custom HTTPS URL:',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: urlController,
+                        decoration: const InputDecoration(
+                          hintText: 'https://example.com/avatar.jpg',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (val) {
+                          setDialogState(() {
+                            _photoUrl = val.trim();
+                          });
+                          setState(() {});
+                        },
+                      ),
+                      if (_photoUrl != null &&
+                          _photoUrl!.startsWith('http')) ...[
+                        const SizedBox(height: 12),
+                        Center(
+                          child: CircleAvatar(
+                            radius: 30,
+                            backgroundImage: NetworkImage(_photoUrl!),
+                            onBackgroundImageError: (_, _) {},
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
               actions: [
@@ -341,8 +408,11 @@ class _ProfileContentState extends State<_ProfileContent> {
                                   ),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: const Text(
-                                  'Change Photo',
+                                child: Text(
+                                  state.photoStatus ==
+                                          OperationStatus.inProgress
+                                      ? 'Uploading…'
+                                      : 'Change Photo',
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w700,

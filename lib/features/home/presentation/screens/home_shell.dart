@@ -1,9 +1,13 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
+import '../../../../core/config/supabase_config.dart';
 import '../../../../core/storage/app_preferences.dart';
+import '../../../../core/storage/file_storage_repository.dart';
+import '../../../../core/utils/file_saver.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/snackbars.dart';
 import '../../../../core/widgets/app_button.dart';
@@ -13,12 +17,13 @@ import '../../../auth/data/auth_repository.dart';
 import '../../../auth/data/user_display.dart';
 import '../../../categories/bloc/categories_bloc.dart';
 import '../../../categories/data/categories_repository.dart';
-import '../../../categories/data/local_categories_repository.dart';
+import '../../../categories/data/firestore_categories_repository.dart';
 import '../../../categories/presentation/widgets/categories_view.dart';
 import '../../../documents/bloc/documents_bloc.dart';
 import '../../../documents/data/documents_repository.dart';
-import '../../../documents/data/local_documents_repository.dart';
+import '../../../documents/data/firestore_documents_repository.dart';
 import '../../../documents/presentation/widgets/documents_view.dart';
+import '../../../profile/data/user_profile_repository.dart';
 import '../../../profile/presentation/widgets/profile_view.dart';
 import '../widgets/dashboard_view.dart';
 
@@ -38,8 +43,10 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  late final LocalDocumentsRepository _documentsRepository;
-  late final LocalCategoriesRepository _categoriesRepository;
+  late final DocumentsRepository _documentsRepository;
+  late final CategoriesRepository _categoriesRepository;
+  late final UserProfileRepository _profileRepository;
+  late final FileStorageRepository _fileStorage;
 
   // Ephemeral UI state: which section is open (kept with setState).
   HomeTab _tab = HomeTab.dashboard;
@@ -47,22 +54,36 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
-    final prefs = context.read<SharedPreferences>();
-    _documentsRepository = LocalDocumentsRepository(
-      prefs: prefs,
+    // Lab 6: the user's data lives in Cloud Firestore and files in Supabase
+    // Storage. BLoCs and UI only see the repository interfaces.
+    final firestore = context.read<FirebaseFirestore>();
+    _documentsRepository = FirestoreDocumentsRepository(
+      firestore: firestore,
       userId: widget.userId,
     );
-    _categoriesRepository = LocalCategoriesRepository(
-      prefs: prefs,
+    _categoriesRepository = FirestoreCategoriesRepository(
+      firestore: firestore,
       userId: widget.userId,
     );
+    _profileRepository = FirestoreUserProfileRepository(firestore: firestore);
+    _fileStorage = SupabaseFileStorageRepository(
+      storage: SupabaseConfig.isConfigured
+          ? Supabase.instance.client.storage
+          : null,
+      userId: widget.userId,
+    );
+    _syncProfile();
   }
 
-  @override
-  void dispose() {
-    _documentsRepository.dispose();
-    _categoriesRepository.dispose();
-    super.dispose();
+  /// Creates or refreshes `users/{uid}` from the Firebase Auth account.
+  Future<void> _syncProfile() async {
+    final user = context.read<AuthRepository>().currentUser;
+    if (user == null) return;
+    try {
+      await _profileRepository.saveProfile(profileFromUser(user));
+    } catch (_) {
+      // Not critical: the profile is saved again on the next change.
+    }
   }
 
   void _selectTab(HomeTab tab) => setState(() => _tab = tab);
@@ -77,12 +98,18 @@ class _HomeShellState extends State<HomeShell> {
         RepositoryProvider<CategoriesRepository>.value(
           value: _categoriesRepository,
         ),
+        RepositoryProvider<UserProfileRepository>.value(
+          value: _profileRepository,
+        ),
+        RepositoryProvider<FileStorageRepository>.value(value: _fileStorage),
+        RepositoryProvider<FileSaver>(create: (_) => const PlatformFileSaver()),
       ],
       child: MultiBlocProvider(
         providers: [
           BlocProvider(
             create: (context) => DocumentsBloc(
               repository: _documentsRepository,
+              fileStorage: _fileStorage,
               preferences: context.read<AppPreferences>(),
             )..add(const DocumentsSubscribed()),
           ),
@@ -145,9 +172,13 @@ class _HomeShellState extends State<HomeShell> {
             children: [
               if (isWide) _buildSidebar(context),
               Expanded(
-                child: isWide && _tab == HomeTab.documents
+                child:
+                    isWide &&
+                        _tab == HomeTab.documents &&
+                        constraints.maxHeight >= _minFixedLibraryHeight
                     // Library: header and column titles stay fixed, only the
-                    // rows scroll (see DocumentsView.fillHeight).
+                    // rows scroll (see DocumentsView.fillHeight). In very low
+                    // windows the whole page scrolls instead.
                     ? Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 44,
@@ -211,6 +242,10 @@ class _HomeShellState extends State<HomeShell> {
     };
   }
 
+  /// Below this window height the library table has no room for fixed
+  /// headers plus rows, so it is laid out in the scrolling page.
+  static const _minFixedLibraryHeight = 560.0;
+
   static const _navItems = [
     (icon: Icons.home_outlined, label: 'Home'),
     (icon: Icons.description_outlined, label: 'Documents'),
@@ -219,57 +254,72 @@ class _HomeShellState extends State<HomeShell> {
   ];
 
   Widget _buildSidebar(BuildContext context) {
-    final authRepository = context.read<AuthRepository>();
     return Container(
       width: 250,
       decoration: const BoxDecoration(
         color: AppColors.surface,
         border: Border(right: BorderSide(color: AppColors.border)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const AppLogo(),
-          const SizedBox(height: 48),
-          for (final tab in HomeTab.values) ...[
-            _SidebarNavTab(
-              icon: _navItems[tab.index].icon,
-              label: _navItems[tab.index].label,
-              isActive: _tab == tab,
-              onTap: () => _selectTab(tab),
+      // Low windows: the sidebar scrolls instead of overflowing; tall ones
+      // keep the user card pinned to the bottom (Spacer).
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: (constraints.maxHeight - 56).clamp(0, double.infinity),
             ),
-            const SizedBox(height: 6),
-          ],
-          const Spacer(),
-          const Divider(color: AppColors.border),
-          const SizedBox(height: 16),
-          InkWell(
-            onTap: () => _selectTab(HomeTab.profile),
-            mouseCursor: SystemMouseCursors.click,
-            hoverColor: AppColors.surfaceAlt,
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: StreamBuilder<User?>(
-                stream: authRepository.userChanges,
-                initialData: authRepository.currentUser,
-                builder: (context, snapshot) =>
-                    _UserMiniCard(user: snapshot.data),
-              ),
-            ),
+            child: IntrinsicHeight(child: _buildSidebarContent(context)),
           ),
-          const SizedBox(height: 12),
-          AppButton(
-            text: 'Sign Out',
-            variant: AppButtonVariant.text,
-            icon: Icons.logout,
-            height: 38,
-            onPressed: () =>
-                context.read<AuthBloc>().add(const AuthSignOutRequested()),
-          ),
-        ],
+        ),
       ),
+    );
+  }
+
+  Widget _buildSidebarContent(BuildContext context) {
+    final authRepository = context.read<AuthRepository>();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const AppLogo(),
+        const SizedBox(height: 48),
+        for (final tab in HomeTab.values) ...[
+          _SidebarNavTab(
+            icon: _navItems[tab.index].icon,
+            label: _navItems[tab.index].label,
+            isActive: _tab == tab,
+            onTap: () => _selectTab(tab),
+          ),
+          const SizedBox(height: 6),
+        ],
+        const Spacer(),
+        const Divider(color: AppColors.border),
+        const SizedBox(height: 16),
+        InkWell(
+          onTap: () => _selectTab(HomeTab.profile),
+          mouseCursor: SystemMouseCursors.click,
+          hoverColor: AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: StreamBuilder<User?>(
+              stream: authRepository.userChanges,
+              initialData: authRepository.currentUser,
+              builder: (context, snapshot) =>
+                  _UserMiniCard(user: snapshot.data),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        AppButton(
+          text: 'Sign Out',
+          variant: AppButtonVariant.text,
+          icon: Icons.logout,
+          height: 38,
+          onPressed: () =>
+              context.read<AuthBloc>().add(const AuthSignOutRequested()),
+        ),
+      ],
     );
   }
 }

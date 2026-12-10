@@ -16,7 +16,12 @@ DocumentItem _doc(String id, {String? categoryId}) {
     createdAt: now,
     updatedAt: now,
     files: const [
-      DocumentFile(id: 'f', name: 'f.pdf', sizeBytes: 1, mimeType: 'application/pdf'),
+      DocumentFile(
+        id: 'f',
+        name: 'f.pdf',
+        sizeBytes: 1,
+        mimeType: 'application/pdf',
+      ),
     ],
   );
 }
@@ -92,15 +97,15 @@ void main() {
   test('expiry status uses the 90-day window', () {
     final now = DateTime(2026, 6, 1);
     DocumentItem withExpiry(DateTime? date) => DocumentItem(
-          id: 'e',
-          name: 'e',
-          categoryId: null,
-          issueDate: now,
-          expiryDate: date,
-          createdAt: now,
-          updatedAt: now,
-          files: const [],
-        );
+      id: 'e',
+      name: 'e',
+      categoryId: null,
+      issueDate: now,
+      expiryDate: date,
+      createdAt: now,
+      updatedAt: now,
+      files: const [],
+    );
 
     expect(withExpiry(null).expiryStatus(now: now), ExpiryStatus.none);
     expect(

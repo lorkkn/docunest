@@ -1,8 +1,11 @@
-import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/storage/file_storage_repository.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/date_format.dart';
 import '../../../../core/utils/snackbars.dart';
@@ -24,8 +27,10 @@ Future<void> showDocumentForm(BuildContext context, {DocumentItem? document}) {
     builder: (_) => withDocumentScope(
       context,
       BlocProvider(
-        create: (scope) =>
-            DocumentEditorBloc(scope.read<DocumentsRepository>()),
+        create: (scope) => DocumentEditorBloc(
+          scope.read<DocumentsRepository>(),
+          fileStorage: scope.read<FileStorageRepository>(),
+        ),
         child: _DocumentFormDialog(document: document),
       ),
     ),
@@ -48,7 +53,14 @@ class _DocumentFormDialogState extends State<_DocumentFormDialog> {
   late DateTime _issueDate;
   DateTime? _expiryDate;
   late bool _noExpiry;
+
+  /// Already uploaded files (edit mode); removing one deletes it on save.
   late List<DocumentFile> _files;
+
+  /// Files picked in this form, uploaded when the user saves.
+  final List<PendingFile> _newFiles = [];
+  bool _picking = false;
+  bool _dragging = false;
 
   bool get _isEdit => widget.document != null;
 
@@ -76,28 +88,91 @@ class _DocumentFormDialogState extends State<_DocumentFormDialog> {
     super.dispose();
   }
 
-  /// Simulates picking a file: real uploads arrive with cloud storage (lab 6).
-  void _addFakeFile() {
-    final random = Random();
-    final isImage = random.nextBool();
-    final base = _titleController.text.trim().isEmpty
-        ? 'document'
-        : _titleController.text
-              .trim()
-              .toLowerCase()
-              .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
-              .replaceAll(RegExp(r'^-|-$'), '');
-    setState(() {
-      _files.add(
-        DocumentFile(
-          id: 'file-${DateTime.now().microsecondsSinceEpoch}',
-          name: '$base-page-${_files.length + 1}.${isImage ? 'jpg' : 'pdf'}',
-          sizeBytes: (300 + random.nextInt(2700)) * 1024,
-          mimeType: isImage ? 'image/jpeg' : 'application/pdf',
+  /// Opens the system file picker (FR 4.1.16, "Add files").
+  Future<void> _pickFiles(FormFieldState<Object?> field) async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    try {
+      final picked = await FilePicker.pickFiles(
+        dialogTitle: 'Attach electronic copies',
+        type: FileType.custom,
+        allowedExtensions: AttachmentRules.allowedExtensions,
+      );
+      await _addFiles(field, [
+        for (final file in picked)
+          (name: file.name, length: file.length, read: file.readAsBytes),
+      ]);
+    } catch (_) {
+      if (mounted) showErrorSnackBar(context, 'Could not open the files.');
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  /// Files dropped onto the upload zone (FR 4.1.16, drag and drop).
+  Future<void> _dropFiles(
+    FormFieldState<Object?> field,
+    DropDoneDetails details,
+  ) async {
+    setState(() => _dragging = false);
+    try {
+      await _addFiles(field, [
+        for (final file in details.files)
+          (
+            name: file.name,
+            length: () async => await file.length(),
+            read: file.readAsBytes,
+          ),
+      ]);
+    } catch (_) {
+      if (mounted) showErrorSnackBar(context, 'Could not read the files.');
+    }
+  }
+
+  /// Accepts PDF/JPG/PNG up to 10 MB each and explains why other files
+  /// were rejected.
+  Future<void> _addFiles(
+    FormFieldState<Object?> field,
+    List<
+      ({
+        String name,
+        Future<int?> Function() length,
+        Future<Uint8List> Function() read,
+      })
+    >
+    files,
+  ) async {
+    final rejected = <String>[];
+    for (final file in files) {
+      final error = AttachmentRules.validate(
+        file.name,
+        await file.length() ?? 0,
+      );
+      if (error != null) {
+        rejected.add(error);
+        continue;
+      }
+      final bytes = await file.read();
+      final sizeError = AttachmentRules.validate(file.name, bytes.length);
+      if (sizeError != null) {
+        rejected.add(sizeError);
+        continue;
+      }
+      _newFiles.add(
+        PendingFile(
+          name: file.name,
+          bytes: bytes,
+          mimeType: AttachmentRules.mimeTypeFor(file.name)!,
         ),
       );
-    });
+    }
+    if (!mounted) return;
+    setState(() {});
+    field.didChange(null);
+    if (rejected.isNotEmpty) showErrorSnackBar(context, rejected.join('\n'));
   }
+
+  bool get _hasFiles => _files.isNotEmpty || _newFiles.isNotEmpty;
 
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
@@ -107,6 +182,7 @@ class _DocumentFormDialogState extends State<_DocumentFormDialog> {
       issueDate: _issueDate,
       expiryDate: _noExpiry ? null : _expiryDate,
       files: List.unmodifiable(_files),
+      newFiles: List.unmodifiable(_newFiles),
     );
     final bloc = context.read<DocumentEditorBloc>();
     bloc.add(
@@ -134,6 +210,9 @@ class _DocumentFormDialogState extends State<_DocumentFormDialog> {
       },
       builder: (context, state) {
         final saving = state is DocumentEditorSaving;
+        final progress = state is DocumentEditorSaving && state.isUploading
+            ? 'Uploading ${state.uploaded + 1} of ${state.total}…'
+            : null;
         return Dialog(
           backgroundColor: AppColors.surface,
           insetPadding: const EdgeInsets.all(24),
@@ -154,7 +233,7 @@ class _DocumentFormDialogState extends State<_DocumentFormDialog> {
                     child: _buildForm(),
                   ),
                 ),
-                _buildActions(saving),
+                _buildActions(saving, progress),
               ],
             ),
           ),
@@ -302,26 +381,44 @@ class _DocumentFormDialogState extends State<_DocumentFormDialog> {
             },
           ),
           const SizedBox(height: 19),
-          FormField<List<DocumentFile>>(
+          FormField<Object?>(
             // Re-validated on every build so the list is always current.
             validator: (_) =>
-                _files.isEmpty ? 'Add at least one file before saving.' : null,
+                _hasFiles ? null : 'Add at least one file before saving.',
             builder: (field) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _UploadZone(
-                  hasError: field.hasError,
-                  onAddFiles: () {
-                    _addFakeFile();
-                    field.didChange(_files);
-                  },
+                DropTarget(
+                  onDragEntered: (_) => setState(() => _dragging = true),
+                  onDragExited: (_) => setState(() => _dragging = false),
+                  onDragDone: (details) => _dropFiles(field, details),
+                  child: _UploadZone(
+                    hasError: field.hasError,
+                    isBusy: _picking,
+                    isDragging: _dragging,
+                    onAddFiles: () => _pickFiles(field),
+                  ),
                 ),
                 for (final file in _files)
                   _AttachedFileRow(
                     file: file,
                     onRemove: () {
                       setState(() => _files.remove(file));
-                      field.didChange(_files);
+                      field.didChange(null);
+                    },
+                  ),
+                for (final pending in _newFiles)
+                  _AttachedFileRow(
+                    file: DocumentFile(
+                      id: 'pending',
+                      name: pending.name,
+                      sizeBytes: pending.sizeBytes,
+                      mimeType: pending.mimeType,
+                    ),
+                    note: 'uploads on save',
+                    onRemove: () {
+                      setState(() => _newFiles.remove(pending));
+                      field.didChange(null);
                     },
                   ),
                 if (field.hasError)
@@ -344,7 +441,7 @@ class _DocumentFormDialogState extends State<_DocumentFormDialog> {
     );
   }
 
-  Widget _buildActions(bool saving) {
+  Widget _buildActions(bool saving, String? progress) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 16),
       decoration: const BoxDecoration(
@@ -353,6 +450,16 @@ class _DocumentFormDialogState extends State<_DocumentFormDialog> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
+          if (progress != null) ...[
+            Flexible(
+              child: Text(
+                progress,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: AppColors.muted),
+              ),
+            ),
+            const SizedBox(width: 14),
+          ],
           AppButton(
             text: 'Cancel',
             variant: AppButtonVariant.secondary,
@@ -542,24 +649,35 @@ class _DateField extends StatelessWidget {
 
 class _UploadZone extends StatelessWidget {
   final bool hasError;
+  final bool isBusy;
+  final bool isDragging;
   final VoidCallback onAddFiles;
 
-  const _UploadZone({required this.hasError, required this.onAddFiles});
+  const _UploadZone({
+    required this.hasError,
+    required this.isBusy,
+    required this.isDragging,
+    required this.onAddFiles,
+  });
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      onTap: onAddFiles,
+      onTap: isBusy ? null : onAddFiles,
       borderRadius: BorderRadius.circular(15),
       child: Container(
         height: 150,
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
-          color: hasError ? const Color(0xFFFFFAFA) : const Color(0xFFF5FAF7),
+          color: isDragging
+              ? AppColors.primarySoft
+              : (hasError ? const Color(0xFFFFFAFA) : const Color(0xFFF5FAF7)),
           borderRadius: BorderRadius.circular(15),
           border: Border.all(
-            color: hasError ? AppColors.danger : AppColors.primary,
-            width: 1.5,
+            color: hasError && !isDragging
+                ? AppColors.danger
+                : AppColors.primary,
+            width: isDragging ? 2.5 : 1.5,
           ),
         ),
         child: Column(
@@ -619,9 +737,14 @@ class _UploadZone extends StatelessWidget {
 
 class _AttachedFileRow extends StatelessWidget {
   final DocumentFile file;
+  final String? note;
   final VoidCallback onRemove;
 
-  const _AttachedFileRow({required this.file, required this.onRemove});
+  const _AttachedFileRow({
+    required this.file,
+    required this.onRemove,
+    this.note,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -666,7 +789,7 @@ class _AttachedFileRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${file.typeLabel} · ${file.sizeLabel}',
+                  [file.typeLabel, file.sizeLabel, ?note].join(' · '),
                   style: const TextStyle(fontSize: 9, color: AppColors.muted),
                 ),
               ],

@@ -1,11 +1,15 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 import 'firebase_options.dart';
+import 'core/config/supabase_config.dart';
 import 'core/storage/app_preferences.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/bloc/auth_bloc.dart';
@@ -24,11 +28,32 @@ Future<void> main() async {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
       );
-      await FirebaseAnalytics.instance.logAppOpen();
+      // Offline cache for Firestore (NFR "local caching"): reads come from
+      // the cache when offline and writes are synced after reconnecting.
+      FirebaseFirestore.instance.settings = const Settings(
+        persistenceEnabled: true,
+      );
+      if (SupabaseConfig.isConfigured) {
+        await Supabase.initialize(
+          url: SupabaseConfig.url,
+          publishableKey: SupabaseConfig.anonKey,
+        );
+      }
+      await _logAppOpen();
       final prefs = await SharedPreferences.getInstance();
       runApp(MyApp(prefs: prefs));
     },
   );
+}
+
+/// Firebase Analytics has no Windows implementation (the call fails with
+/// `channel-error`), so the event is sent on Web only. Analytics must never
+/// stop the app from starting.
+Future<void> _logAppOpen() async {
+  if (!kIsWeb) return;
+  try {
+    await FirebaseAnalytics.instance.logAppOpen();
+  } catch (_) {}
 }
 
 class MyApp extends StatelessWidget {
@@ -46,6 +71,9 @@ class MyApp extends StatelessWidget {
         RepositoryProvider(create: (_) => AppPreferences(prefs)),
         RepositoryProvider<AuthRepository>(
           create: (_) => FirebaseAuthRepository(),
+        ),
+        RepositoryProvider<FirebaseFirestore>.value(
+          value: FirebaseFirestore.instance,
         ),
       ],
       child: BlocProvider(

@@ -44,4 +44,10 @@ class CategoryItem {
     iconKey: json['iconKey'] as String,
     toneKey: json['toneKey'] as String,
   );
+
+  /// Firestore fields of `users/{uid}/categories/{id}` (the id is the doc key).
+  Map<String, dynamic> toFirestore() => toJson()..remove('id');
+
+  factory CategoryItem.fromFirestore(String id, Map<String, dynamic> data) =>
+      CategoryItem.fromJson({...data, 'id': id});
 }

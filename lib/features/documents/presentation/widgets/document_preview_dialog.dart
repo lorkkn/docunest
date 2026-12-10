@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:pdfrx/pdfrx.dart';
 
+import '../../../../core/storage/file_storage_repository.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/file_saver.dart';
 import '../../../../core/utils/date_format.dart';
 import '../../../../core/utils/snackbars.dart';
 import '../../../../core/widgets/app_button.dart';
@@ -9,6 +12,7 @@ import '../../../../core/widgets/app_dialog.dart';
 import '../../../categories/bloc/categories_bloc.dart';
 import '../../../categories/data/models/category_item.dart';
 import '../../bloc/documents_bloc.dart';
+import '../../bloc/file_download_bloc.dart';
 import '../../data/models/document_item.dart';
 import 'dialog_scope.dart';
 import 'document_form_dialog.dart';
@@ -20,7 +24,16 @@ Future<void> showDocumentPreview(BuildContext context, String documentId) {
     context: context,
     builder: (_) => withDocumentScope(
       context,
-      _DocumentPreviewDialog(documentId: documentId, sourceContext: context),
+      BlocProvider(
+        create: (scope) => FileDownloadBloc(
+          fileStorage: scope.read<FileStorageRepository>(),
+          saver: scope.read<FileSaver>(),
+        ),
+        child: _DocumentPreviewDialog(
+          documentId: documentId,
+          sourceContext: context,
+        ),
+      ),
     ),
   );
 }
@@ -67,96 +80,162 @@ class _DocumentPreviewDialog extends StatelessWidget {
       document.categoryId,
     );
 
-    return Dialog(
-      backgroundColor: AppColors.surface,
-      insetPadding: const EdgeInsets.all(24),
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: AppColors.border),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 980, maxHeight: 760),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          // Stretch so the footer Wrap can push Delete left and actions right.
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Header(document: document, category: category),
-            Flexible(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final details = _Details(
-                    document: document,
-                    category: category,
-                  );
-                  final pages = _PagesPane(document: document);
-                  if (constraints.maxWidth < 720) {
-                    return SingleChildScrollView(
-                      child: Column(children: [pages, details]),
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: SingleChildScrollView(child: pages),
-                      ),
-                      Expanded(
-                        flex: 2,
-                        child: SingleChildScrollView(child: details),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: AppColors.border)),
-              ),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                runSpacing: 8,
-                children: [
-                  AppButton(
-                    text: 'Delete',
-                    icon: Icons.delete_outline,
-                    variant: AppButtonVariant.text,
-                    fullWidth: false,
-                    onPressed: () => _onDelete(context, document),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AppButton(
-                        text: 'Download',
-                        icon: Icons.download_outlined,
-                        variant: AppButtonVariant.secondary,
-                        fullWidth: false,
-                        // Real files live in cloud storage from lab 6 on.
-                        onPressed: () => showInfoSnackBar(
-                          context,
-                          'Downloading copies becomes available with cloud storage.',
-                        ),
-                      ),
-                      const SizedBox(width: 9),
-                      AppButton(
-                        text: 'Edit document',
-                        icon: Icons.edit_outlined,
-                        fullWidth: false,
-                        onPressed: () => _onEdit(context, document),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
+    return BlocListener<FileDownloadBloc, FileDownloadState>(
+      listener: (context, state) => switch (state) {
+        FileDownloadSuccess(:final file) => showSuccessSnackBar(
+          context,
+          '“${file.name}” saved',
         ),
+        FileDownloadFailure(:final message) => showErrorSnackBar(
+          context,
+          message,
+        ),
+        _ => null,
+      },
+      child: Dialog(
+        backgroundColor: AppColors.surface,
+        insetPadding: const EdgeInsets.all(24),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: AppColors.border),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 980, maxHeight: 760),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            // Stretch so the footer Wrap can push Delete left and actions right.
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Header(document: document, category: category),
+              Flexible(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final details = _Details(
+                      document: document,
+                      category: category,
+                    );
+                    final pages = _PagesPane(document: document);
+                    if (constraints.maxWidth < 720) {
+                      return SingleChildScrollView(
+                        child: Column(children: [pages, details]),
+                      );
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: SingleChildScrollView(child: pages),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: SingleChildScrollView(child: details),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 22,
+                  vertical: 14,
+                ),
+                decoration: const BoxDecoration(
+                  border: Border(top: BorderSide(color: AppColors.border)),
+                ),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: 8,
+                  children: [
+                    AppButton(
+                      text: 'Delete',
+                      icon: Icons.delete_outline,
+                      variant: AppButtonVariant.text,
+                      fullWidth: false,
+                      onPressed: () => _onDelete(context, document),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _DownloadButton(files: document.files),
+                        const SizedBox(width: 9),
+                        AppButton(
+                          text: 'Edit document',
+                          icon: Icons.edit_outlined,
+                          fullWidth: false,
+                          onPressed: () => _onEdit(context, document),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Download (FR 4.1.17): saves the only file at once, or lets the user
+/// choose one when the document has several.
+class _DownloadButton extends StatefulWidget {
+  final List<DocumentFile> files;
+
+  const _DownloadButton({required this.files});
+
+  @override
+  State<_DownloadButton> createState() => _DownloadButtonState();
+}
+
+class _DownloadButtonState extends State<_DownloadButton> {
+  final _menu = MenuController();
+
+  void _download(DocumentFile file) =>
+      context.read<FileDownloadBloc>().add(FileDownloadRequested(file));
+
+  @override
+  Widget build(BuildContext context) {
+    final files = widget.files;
+    final busy = context.select<FileDownloadBloc, bool>(
+      (bloc) => bloc.state is FileDownloadInProgress,
+    );
+    return MenuAnchor(
+      controller: _menu,
+      menuChildren: [
+        for (final file in files)
+          MenuItemButton(
+            leadingIcon: Icon(
+              file.isImage
+                  ? Icons.image_outlined
+                  : Icons.picture_as_pdf_outlined,
+              size: 18,
+            ),
+            onPressed: () => _download(file),
+            child: Text(file.name, style: const TextStyle(fontSize: 12)),
+          ),
+      ],
+      child: AppButton(
+        text: 'Download',
+        icon: Icons.download_outlined,
+        variant: AppButtonVariant.secondary,
+        fullWidth: false,
+        isLoading: busy,
+        onPressed: files.isEmpty
+            ? null
+            : () {
+                if (files.length == 1) {
+                  _download(files.single);
+                } else if (_menu.isOpen) {
+                  _menu.close();
+                } else {
+                  _menu.open();
+                }
+              },
       ),
     );
   }
@@ -216,8 +295,9 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// Placeholder "scans" of the attached files (real previews come with
-/// cloud storage in lab 6).
+/// The attached electronic copies, page by page (FR 4.1.13): images and
+/// PDF pages are loaded from cloud storage; old entries without a stored
+/// copy show a page placeholder.
 class _PagesPane extends StatelessWidget {
   final DocumentItem document;
 
@@ -232,11 +312,7 @@ class _PagesPane extends StatelessWidget {
         children: [
           for (var i = 0; i < document.files.length; i++) ...[
             if (i > 0) const SizedBox(height: 24),
-            _PagePlaceholder(
-              document: document,
-              file: document.files[i],
-              index: i,
-            ),
+            _FilePages(document: document, file: document.files[i]),
           ],
           if (document.files.isEmpty)
             const Padding(
@@ -252,33 +328,115 @@ class _PagesPane extends StatelessWidget {
   }
 }
 
-class _PagePlaceholder extends StatelessWidget {
+/// All pages of one attached file.
+class _FilePages extends StatelessWidget {
+  /// Longer PDFs show the first pages; the rest is available via Download.
+  static const maxPdfPages = 20;
+
   final DocumentItem document;
   final DocumentFile file;
-  final int index;
 
-  const _PagePlaceholder({
-    required this.document,
+  const _FilePages({required this.document, required this.file});
+
+  bool get _isPdf => file.mimeType == 'application/pdf';
+
+  @override
+  Widget build(BuildContext context) {
+    final url = file.url;
+    if (url != null && file.isImage) {
+      return _PageCard(
+        file: file,
+        pageNumber: 1,
+        child: Image.network(
+          url,
+          fit: BoxFit.contain,
+          loadingBuilder: (context, child, progress) =>
+              progress == null ? child : const _PageLoading(),
+          errorBuilder: (context, _, _) =>
+              const _PageMessage('Could not load the image'),
+        ),
+      );
+    }
+    if (url != null && _isPdf) {
+      return PdfDocumentViewBuilder.uri(
+        Uri.parse(url),
+        loadingBuilder: (_) =>
+            _PageCard(file: file, pageNumber: 1, child: const _PageLoading()),
+        errorBuilder: (context, _, _) => _PageCard(
+          file: file,
+          pageNumber: 1,
+          child: const _PageMessage('Could not open the PDF'),
+        ),
+        builder: (context, pdf) {
+          if (pdf == null) {
+            return _PageCard(
+              file: file,
+              pageNumber: 1,
+              child: const _PageLoading(),
+            );
+          }
+          final pages = pdf.pages;
+          final shown = pages.length.clamp(0, maxPdfPages);
+          return Column(
+            children: [
+              for (var i = 0; i < shown; i++) ...[
+                if (i > 0) const SizedBox(height: 18),
+                _PageCard(
+                  file: file,
+                  pageNumber: i + 1,
+                  pageCount: pages.length,
+                  aspectRatio: pages[i].width / pages[i].height,
+                  child: PdfPageView(
+                    document: pdf,
+                    pageNumber: i + 1,
+                    backgroundColor: Colors.white,
+                  ),
+                ),
+              ],
+              if (pages.length > shown)
+                Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: Text(
+                    '+${pages.length - shown} more pages — download the file '
+                    'to see all of them',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppColors.muted,
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      );
+    }
+    return _PageCard(
+      file: file,
+      pageNumber: 1,
+      child: _PagePlaceholder(document: document, file: file),
+    );
+  }
+}
+
+/// A white "sheet" with the page and a footer: page number, file name and
+/// a download button.
+class _PageCard extends StatelessWidget {
+  final DocumentFile file;
+  final int pageNumber;
+  final int? pageCount;
+  final double aspectRatio;
+  final Widget child;
+
+  const _PageCard({
     required this.file,
-    required this.index,
+    required this.pageNumber,
+    required this.child,
+    this.pageCount,
+    this.aspectRatio = 3 / 4,
   });
 
   @override
   Widget build(BuildContext context) {
-    Widget line(double widthFactor, {double height = 7}) =>
-        FractionallySizedBox(
-          widthFactor: widthFactor,
-          alignment: Alignment.centerLeft,
-          child: Container(
-            height: height,
-            margin: const EdgeInsets.only(bottom: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFE6E3DA),
-              borderRadius: BorderRadius.circular(3),
-            ),
-          ),
-        );
-
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 430),
       child: Container(
@@ -293,49 +451,10 @@ class _PagePlaceholder extends StatelessWidget {
             ),
           ],
         ),
+        clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
-            AspectRatio(
-              aspectRatio: 3 / 4,
-              child: Container(
-                color: const Color(0xFFFDFCF8),
-                padding: const EdgeInsets.all(32),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      document.name.toUpperCase(),
-                      style: const TextStyle(
-                        fontFamily: 'serif',
-                        fontSize: 16,
-                        letterSpacing: 2,
-                        color: Color(0xFF172F4D),
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    line(1, height: 2),
-                    const SizedBox(height: 14),
-                    line(0.6),
-                    line(0.85),
-                    line(0.7),
-                    const Spacer(),
-                    Center(
-                      child: Icon(
-                        file.mimeType.startsWith('image/')
-                            ? Icons.image_outlined
-                            : Icons.picture_as_pdf_outlined,
-                        size: 56,
-                        color: const Color(0xFFB79B5C),
-                      ),
-                    ),
-                    const Spacer(),
-                    line(0.9),
-                    line(0.75),
-                    line(0.4),
-                  ],
-                ),
-              ),
-            ),
+            AspectRatio(aspectRatio: aspectRatio, child: child),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: const BoxDecoration(
@@ -344,7 +463,9 @@ class _PagePlaceholder extends StatelessWidget {
               child: Row(
                 children: [
                   Text(
-                    'PAGE ${index + 1}',
+                    pageCount == null
+                        ? 'PAGE $pageNumber'
+                        : 'PAGE $pageNumber OF $pageCount',
                     style: const TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
@@ -363,11 +484,113 @@ class _PagePlaceholder extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // One download button per file, under its first page.
+                  if (file.isStored && pageNumber == 1) ...[
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: 'Download ${file.name}',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 16,
+                      onPressed: () => context.read<FileDownloadBloc>().add(
+                        FileDownloadRequested(file),
+                      ),
+                      icon: const Icon(
+                        Icons.download_outlined,
+                        color: Color(0xFF59635D),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _PageLoading extends StatelessWidget {
+  const _PageLoading();
+
+  @override
+  Widget build(BuildContext context) =>
+      const Center(child: CircularProgressIndicator(strokeWidth: 2));
+}
+
+class _PageMessage extends StatelessWidget {
+  final String text;
+
+  const _PageMessage(this.text);
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 11, color: AppColors.muted),
+    ),
+  );
+}
+
+/// Drawn "sheet" for entries that have no stored copy.
+class _PagePlaceholder extends StatelessWidget {
+  final DocumentItem document;
+  final DocumentFile file;
+
+  const _PagePlaceholder({required this.document, required this.file});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget line(double widthFactor, {double height = 7}) =>
+        FractionallySizedBox(
+          widthFactor: widthFactor,
+          alignment: Alignment.centerLeft,
+          child: Container(
+            height: height,
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE6E3DA),
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+        );
+
+    return Container(
+      color: const Color(0xFFFDFCF8),
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            document.name.toUpperCase(),
+            style: const TextStyle(
+              fontFamily: 'serif',
+              fontSize: 16,
+              letterSpacing: 2,
+              color: Color(0xFF172F4D),
+            ),
+          ),
+          const SizedBox(height: 18),
+          line(1, height: 2),
+          const SizedBox(height: 14),
+          line(0.6),
+          line(0.85),
+          line(0.7),
+          const Spacer(),
+          Center(
+            child: Icon(
+              file.isImage
+                  ? Icons.image_outlined
+                  : Icons.picture_as_pdf_outlined,
+              size: 56,
+              color: const Color(0xFFB79B5C),
+            ),
+          ),
+          const Spacer(),
+          line(0.9),
+          line(0.75),
+          line(0.4),
+        ],
       ),
     );
   }

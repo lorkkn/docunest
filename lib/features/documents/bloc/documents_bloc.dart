@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/storage/app_preferences.dart';
+import '../../../core/storage/file_storage_repository.dart';
 import '../data/documents_repository.dart';
 import '../data/models/document_item.dart';
 
@@ -144,12 +145,15 @@ class DocumentsState {
 /// Loads the document list and keeps search, filter, sort and paging state.
 class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
   final DocumentsRepository _repository;
+  final FileStorageRepository _fileStorage;
   final AppPreferences _preferences;
 
   DocumentsBloc({
     required DocumentsRepository repository,
+    required FileStorageRepository fileStorage,
     required AppPreferences preferences,
   }) : _repository = repository,
+       _fileStorage = fileStorage,
        _preferences = preferences,
        super(
          DocumentsState(
@@ -206,10 +210,29 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
     DocumentDeleteRequested event,
     Emitter<DocumentsState> emit,
   ) async {
+    final document = state.documents
+        .where((doc) => doc.id == event.id)
+        .firstOrNull;
     try {
       await _repository.deleteDocument(event.id);
     } catch (_) {
       emit(state.copyWith(errorMessage: 'Could not delete the document.'));
+      return;
+    }
+    // FR 4.1.15: the record is gone, now remove its electronic copies.
+    final paths = [
+      for (final file in document?.files ?? const <DocumentFile>[])
+        if (file.storagePath != null) file.storagePath!,
+    ];
+    if (paths.isEmpty) return;
+    try {
+      await _fileStorage.deleteDocumentFiles(paths);
+    } on FileStorageException {
+      emit(
+        state.copyWith(
+          errorMessage: 'The document was deleted, but its files were not.',
+        ),
+      );
     }
   }
 }
