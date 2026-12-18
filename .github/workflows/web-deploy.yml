@@ -1,6 +1,7 @@
-# Lab 7: CI/CD for the Web build.
-# Checks (analyze + test) -> prod web build -> artifact -> Firebase Hosting.
-name: Web CI/CD
+# Lab 7: CI/CD for Web and Windows.
+# Checks (analyze + test) -> prod web build -> artifact -> Firebase Hosting;
+# prod Windows build -> downloadable artifact.
+name: CI/CD (Web + Windows)
 
 on:
   push:
@@ -60,6 +61,52 @@ jobs:
         with:
           name: docunest-web-prod
           path: build/web
+          retention-days: 14
+
+  # Windows (lab 7, task 2.4): the prod .exe is kept as a downloadable
+  # artifact. Runs after the checks in `build` have passed.
+  build-windows:
+    name: Build Windows (prod)
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.3
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Create .env.prod
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          {
+            echo "APP_ENV=production"
+            echo "APP_NAME=DocuNest"
+            echo "ENABLE_LOGGING=false"
+            echo "SUPABASE_URL=$SUPABASE_URL"
+            echo "SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+          } > .env.prod
+
+      - name: Build Windows (prod)
+        run: flutter build windows --release --dart-define-from-file=.env.prod
+
+      # The .exe needs the DLLs and the data/ folder next to it, so the whole
+      # Release folder is uploaded (GitHub serves it as a zip).
+      - name: Upload artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: docunest-windows-prod
+          path: build/windows/x64/runner/Release
           retention-days: 14
 
   deploy:
