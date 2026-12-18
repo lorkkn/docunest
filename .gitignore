@@ -51,8 +51,13 @@ additional_resources/
 
 GEMINI.md
 
-# Local secrets (Supabase URL/key), see .env.example
+# Local env configs (Supabase URL/key), see .env.example
 .env
+.env.*
+!.env.example
 
 # Sentry Native local crash database (Windows runs)
 .sentry-native/
+
+# Firebase CLI cache
+.firebase/

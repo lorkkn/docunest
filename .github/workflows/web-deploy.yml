@@ -1,0 +1,89 @@
+# Lab 7: CI/CD for the Web build.
+# Checks (analyze + test) -> prod web build -> artifact -> Firebase Hosting.
+name: Web CI/CD
+
+on:
+  push:
+    branches: [main, lab-7]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Analyze, test, build (prod)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.3
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      # The prod config is assembled from GitHub Secrets; the file is never
+      # committed. Same keys as .env.example.
+      - name: Create .env.prod
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          {
+            echo "APP_ENV=production"
+            echo "APP_NAME=DocuNest"
+            echo "ENABLE_LOGGING=false"
+            echo "SUPABASE_URL=$SUPABASE_URL"
+            echo "SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+          } > .env.prod
+
+      - name: Build web (prod)
+        run: flutter build web --release --dart-define-from-file=.env.prod
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: docunest-web-prod
+          path: build/web
+          retention-days: 14
+
+  deploy:
+    name: Deploy to Firebase Hosting
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://docunest-app.web.app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Download artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: docunest-web-prod
+          path: build/web
+
+      - name: Deploy
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DOCUNEST_APP }}
+          projectId: docunest-app
+          channelId: live

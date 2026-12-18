@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
+import '../../../../core/config/app_config.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/snackbars.dart';
 import '../../../../core/utils/validators.dart';
@@ -223,21 +224,23 @@ class _LoginViewState extends State<_LoginView> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                Center(
-                  child: TextButton.icon(
-                    onPressed: _triggerTestSentryError,
-                    icon: const Icon(
-                      Icons.bug_report_outlined,
-                      size: 15,
-                      color: AppColors.muted,
-                    ),
-                    label: const Text(
-                      'Trigger Sentry test error',
-                      style: TextStyle(fontSize: 11, color: AppColors.muted),
+                if (AppConfig.showDebugTools) ...[
+                  const SizedBox(height: 14),
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: _triggerTestSentryError,
+                      icon: const Icon(
+                        Icons.bug_report_outlined,
+                        size: 15,
+                        color: AppColors.muted,
+                      ),
+                      label: const Text(
+                        'Trigger Sentry test error',
+                        style: TextStyle(fontSize: 11, color: AppColors.muted),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 import 'firebase_options.dart';
+import 'core/config/app_bloc_observer.dart';
+import 'core/config/app_config.dart';
 import 'core/config/supabase_config.dart';
 import 'core/storage/app_preferences.dart';
 import 'core/theme/app_theme.dart';
@@ -21,10 +23,15 @@ Future<void> main() async {
   await SentryFlutter.init(
     (options) {
       options.dsn = 'https://5e3094841a3cdfd51b7fc046b3f876f5@o4512398335410176.ingest.de.sentry.io/4512398338359376';
-      options.tracesSampleRate = 1.0;
+      options.environment = AppConfig.environment;
+      options.tracesSampleRate = AppConfig.isProduction ? 0.2 : 1.0;
     },
     appRunner: () async {
       WidgetsFlutterBinding.ensureInitialized();
+      if (AppConfig.enableLogging) {
+        Bloc.observer = const AppBlocObserver();
+        debugPrint('[config] ${AppConfig.appName} (${AppConfig.environment})');
+      }
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
       );
@@ -80,7 +87,7 @@ class MyApp extends StatelessWidget {
         create: (context) =>
             AuthBloc(context.read<AuthRepository>())..add(const AuthStarted()),
         child: MaterialApp(
-          title: 'DocuNest - Personal Document Manager',
+          title: AppConfig.appName,
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,
           home: const AuthGate(),
